@@ -2,6 +2,11 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-07
+
+### Added
+- Check the repository's own actions (`action.yml`): flag `secrets.NAME`, which actions can't read, and hard-coded defaults on inputs that look like credentials. These count toward exit status 1
+
 ## [0.4.0] - 2026-11-23
 
 ### Added

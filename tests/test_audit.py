@@ -110,10 +110,11 @@ def test_audit_reports_missing_with_locations():
 class FakeGitHub:
     """Stands in for the gh CLI. Paths map to names or (name, updated_at); None means HTTP 403."""
 
-    def __init__(self, repo, data=None, workflows=None):
+    def __init__(self, repo, data=None, workflows=None, actions=None):
         self.repo = repo
         self.data = data or {}
         self.workflows = workflows or {}
+        self.actions = actions or {}
 
     def names(self, path, key):
         found = self.data.get(path.split(f"{self.repo}/", 1)[1], [])
@@ -127,10 +128,13 @@ class FakeGitHub:
     def remote_workflows(self):
         return self.workflows
 
+    def remote_actions(self):
+        return self.actions
 
-def run_main(capsys, data, workflows, *extra):
+
+def run_main(capsys, data, workflows, *extra, actions=None):
     def factory(repo):
-        return FakeGitHub(repo, data, workflows)
+        return FakeGitHub(repo, data, workflows, actions)
 
     code = audit_mod.main(["-R", "o/r", *extra], api_factory=factory)
     return code, capsys.readouterr()
@@ -368,3 +372,75 @@ def test_names_also_defined_for_the_repo_are_not_wrong_environment(capsys):
     }
     code, out = run_main(capsys, data, {"envs.yml": ENVIRONMENTS})
     assert code == 0 and "Wrong environment" not in out.out and "All good" in out.out
+
+
+ACTION = """name: Publish
+inputs:
+  api-key:
+    description: Registry key
+    default: sk-live-1234  # left over from testing
+  github-token:
+    default: ${{ github.token }}
+  token-type:
+    default: bearer
+  npm_token:
+    required: true
+    default: ""
+runs:
+  using: composite
+  steps:
+    # - run: echo ${{ secrets.OLD }}
+    - run: ./publish.sh
+      shell: bash
+      env:
+        KEY: ${{ secrets.REGISTRY_KEY }}
+        TOKEN: ${{ inputs.npm_token }}
+"""
+
+
+def test_scan_action_flags_secrets_context_and_hard_coded_defaults():
+    issues = audit_mod.scan_action(ACTION, "publish/action.yml")
+    assert [(i.name, i.line, i.problem) for i in issues] == [
+        ("api-key", 5, audit_mod.HARD_CODED),
+        ("REGISTRY_KEY", 20, audit_mod.NO_SECRETS),
+    ]
+
+
+def test_scan_action_without_inputs():
+    assert audit_mod.scan_action("runs:\n  using: node24\n  main: index.js\n", "action.yml") == []
+
+
+def test_local_actions(tmp_path):
+    (tmp_path / "action.yml").write_text("a")
+    nested = tmp_path / ".github" / "actions" / "setup"
+    nested.mkdir(parents=True)
+    (nested / "action.yaml").write_text("b")
+    vendored = tmp_path / "node_modules" / "dep"
+    vendored.mkdir(parents=True)
+    (vendored / "action.yml").write_text("c")
+    assert audit_mod.local_actions(tmp_path) == {"action.yml": "a", ".github/actions/setup/action.yaml": "b"}
+
+
+def test_action_problems_are_reported(capsys):
+    data = {"actions/secrets": ["DEPLOY_TOKEN", "SIGNING_KEY", "SPACED"], "actions/variables": ["SITE_URL"]}
+    actions = {"publish/action.yml": ACTION}
+    code, out = run_main(capsys, data, {"deploy.yml": DEPLOY}, actions=actions)
+    assert code == 1
+    assert "Actions: problems in this repository's own action.yml files" in out.out
+    assert "REGISTRY_KEY  publish/action.yml:20" in out.out
+    assert "0 missing, 0 unused, 2 in actions, 4 in use and defined." in out.out
+    code, out = run_main(capsys, data, {"deploy.yml": DEPLOY}, "--json", actions=actions)
+    assert json.loads(out.out)["actions"][0] == {
+        "name": "api-key",
+        "reference": "publish/action.yml:5",
+        "problem": audit_mod.HARD_CODED,
+    }
+    code, out = run_main(capsys, data, {"deploy.yml": DEPLOY}, "--markdown", actions=actions)
+    assert "| `REGISTRY_KEY` | publish/action.yml:20 |" in out.out
+
+
+def test_actions_alone_are_audited(capsys):
+    code, out = run_main(
+        capsys, {"actions/secrets": [], "actions/variables": []}, {}, actions={"action.yml": ACTION}
+    )
+    assert code == 1 and "No workflow files found" not in out.out

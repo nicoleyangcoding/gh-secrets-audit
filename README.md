@@ -36,7 +36,7 @@ gh secrets-audit --markdown         # tables to paste into an issue or PR
 gh secrets-audit --fail-on-unused   # exit 1 on unused names too
 ```
 
-Exit status is `1` when something is missing or in the wrong environment (or unused, with `--fail-on-unused`), `0` when everything checks out, and `2` when the audit couldn't run.
+Exit status is `1` when something is missing, in the wrong environment or wrong in an action (or unused, with `--fail-on-unused`), `0` when everything checks out, and `2` when the audit couldn't run.
 
 ## What it checks
 
@@ -57,6 +57,8 @@ It also understands that:
 - Commented-out lines don't count.
 
 It also flags names that are defined **only** as environment secrets or variables but used by a job that doesn't set that `environment:`. GitHub only gives environment values to jobs that declare the environment, so those read as empty at run time. Jobs whose environment is an expression, like `${{ matrix.target }}`, are skipped.
+
+It checks the repository's own actions too: every `action.yml` or `action.yaml` outside `node_modules`. Actions can't read the `secrets` context, so a `secrets.NAME` there is always empty; take it as an input instead. An input whose name looks like a credential (`api-key`, `npm_token`, `password` and so on) with a hard-coded `default:` is flagged as well, since that value is committed to the repo. Defaults that are expressions, like `${{ github.token }}`, are fine.
 
 Unused names are listed oldest first, with the date each was last updated. A secret nobody has touched in years is usually the safest one to delete.
 

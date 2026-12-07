@@ -5,7 +5,7 @@ Small, focused releases. Suggestions are welcome in [issues](https://github.com/
 ## 0.2
 - [x] Warn when a job uses an environment secret but the job doesn't set that `environment:`
 - [ ] `--org ORG`: audit every repository in an organization and summarize
-- [ ] Check composite actions in the repo (`action.yml`) for `inputs` that look like secrets
+- [x] Check composite actions in the repo (`action.yml`) for `inputs` that look like secrets
 
 ## 0.3
 - [x] Show when each unused secret was last updated (`updated_at`), oldest first
