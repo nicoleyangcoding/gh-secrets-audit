@@ -2,6 +2,15 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-13
+
+### Added
+- `--org ORG` audits every repository in an organization and prints one line for each repository with something to look at. Works with `--json`, `--markdown` and `--fail-on-unused`
+
+### Fixed
+- Hitting GitHub's API rate limit is now an error, instead of looking like missing access
+- Auditing an empty repository no longer fails
+
 ## [0.5.0] - 2026-12-07
 
 ### Added

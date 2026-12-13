@@ -31,12 +31,29 @@ gh extension install nicoleyangcoding/gh-secrets-audit
 cd your-repo
 gh secrets-audit                    # audit the repo you're in
 gh secrets-audit -R owner/repo      # audit any repo you administer
+gh secrets-audit --org acme         # audit every repo in an organization
 gh secrets-audit --json             # machine-readable
 gh secrets-audit --markdown         # tables to paste into an issue or PR
 gh secrets-audit --fail-on-unused   # exit 1 on unused names too
 ```
 
 Exit status is `1` when something is missing, in the wrong environment or wrong in an action (or unused, with `--fail-on-unused`), `0` when everything checks out, and `2` when the audit couldn't run.
+
+### A whole organization
+
+`--org` prints one line for each repository with something to look at, most problems first:
+
+```
+$ gh secrets-audit --org acme
+Repository  Missing  Wrong environment  Actions  Unused
+acme/api          2                  0        0       1
+acme/web          0                  1        0       4
+
+14 repositories audited, 2 with something to look at. 5 without workflows.
+For the details of one: gh secrets-audit -R acme/api
+```
+
+Archived repositories are left out. Repositories you don't administer are listed at the end with the reason. `--json` includes the full report for every repository.
 
 ## What it checks
 

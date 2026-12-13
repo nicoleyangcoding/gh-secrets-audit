@@ -444,3 +444,118 @@ def test_actions_alone_are_audited(capsys):
         capsys, {"actions/secrets": [], "actions/variables": []}, {}, actions={"action.yml": ACTION}
     )
     assert code == 1 and "No workflow files found" not in out.out
+
+
+ORG = {
+    "acme/api": (
+        {"deploy.yml": DEPLOY},
+        {"actions/secrets": ["SIGNING_KEY", "SPACED"], "actions/variables": ["SITE_URL", "OLD_URL"]},
+    ),
+    "acme/web": (
+        {"deploy.yml": DEPLOY},
+        {"actions/secrets": ["DEPLOY_TOKEN", "SIGNING_KEY", "SPACED"], "actions/variables": ["SITE_URL"]},
+    ),
+    "acme/jobs": (
+        {"deploy.yml": DEPLOY},
+        {
+            "actions/secrets": ["DEPLOY_TOKEN", "SIGNING_KEY", "SPACED", "OLD_KEY"],
+            "actions/variables": ["SITE_URL"],
+            "dependabot/secrets": None,
+        },
+    ),
+    "acme/docs": ({}, {}),
+    "acme/vault": ({"deploy.yml": DEPLOY}, {"actions/secrets": None, "actions/variables": None}),
+}
+
+
+def run_org(capsys, repos, *extra):
+    def factory(repo):
+        workflows, data = (repos or {}).get(repo, ({}, {}))
+        api = FakeGitHub(repo, data, workflows)
+        api.org_repos = lambda org: None if repos is None else list(repos)
+        return api
+
+    code = audit_mod.main(["--org", "acme", *extra], api_factory=factory)
+    return code, capsys.readouterr()
+
+
+def test_org_summary_lists_the_worst_repositories_first(capsys):
+    code, out = run_org(capsys, ORG)
+    lines = out.out.splitlines()
+    assert code == 1
+    assert [line.split() for line in lines[1:3]] == [
+        ["acme/api", "1", "0", "0", "1"],
+        ["acme/jobs", "0", "0", "0", "1"],
+    ]
+    assert "3 repositories audited, 2 with something to look at. 1 without workflows." in lines
+    assert "For the details of one: gh secrets-audit -R acme/api" in lines
+    assert any(line.startswith("  acme/vault: can't list the secrets") for line in lines)
+    assert "Some names couldn't be read, so counts may be off: acme/jobs" in lines
+
+
+def test_org_json_and_markdown(capsys):
+    code, out = run_org(capsys, ORG, "--json")
+    report = json.loads(out.out)
+    assert report["organization"] == "acme"
+    assert set(report["repositories"]) == {"acme/api", "acme/jobs", "acme/web"}
+    assert [m["name"] for m in report["repositories"]["acme/api"]["missing"]] == ["DEPLOY_TOKEN"]
+    assert report["no_workflows"] == ["acme/docs"]
+    assert list(report["skipped"]) == ["acme/vault"]
+
+    code, out = run_org(capsys, ORG, "--markdown")
+    assert "| acme/api | 1 | 0 | 0 | 1 |" in out.out.splitlines()
+    assert "- acme/vault: can't list the secrets" in out.out
+
+
+def test_org_exit_codes(capsys):
+    assert run_org(capsys, {"acme/web": ORG["acme/web"]})[0] == 0
+    unused_only = {"acme/jobs": ORG["acme/jobs"]}
+    assert run_org(capsys, unused_only)[0] == 0
+    assert run_org(capsys, unused_only, "--fail-on-unused")[0] == 1
+
+
+def test_org_that_cannot_be_audited(capsys):
+    code, out = run_org(capsys, None)
+    assert code == 2 and "can't list the repositories of acme" in out.err
+    code, out = run_org(capsys, {})
+    assert code == 2 and "no repositories to audit" in out.err
+    code, out = run_org(capsys, {"acme/vault": ORG["acme/vault"], "acme/docs": ORG["acme/docs"]})
+    assert code == 2 and "couldn't audit any repository in acme" in out.err
+
+
+def test_org_and_repo_are_exclusive(capsys):
+    with pytest.raises(SystemExit):
+        audit_mod.main(["--org", "acme", "-R", "acme/api"])
+
+
+def gh_fails(monkeypatch, stderr):
+    def run(args, **kwargs):
+        return subprocess.CompletedProcess(args, 1, "", stderr)
+
+    monkeypatch.setattr(audit_mod.subprocess, "run", run)
+
+
+def test_rate_limit_is_not_mistaken_for_missing_access(monkeypatch, capsys):
+    gh_fails(monkeypatch, "gh: API rate limit exceeded for user ID 1. (HTTP 403)")
+    with pytest.raises(audit_mod.RateLimited):
+        audit_mod.GitHub("o/r").environments()
+    gh_fails(monkeypatch, "gh: Must have admin rights to Repository. (HTTP 403)")
+    assert audit_mod.GitHub("o/r").environments() is None
+
+
+def test_rate_limit_stops_an_org_audit(capsys):
+    class Limited(FakeGitHub):
+        def org_repos(self, org):
+            return ["acme/api", "acme/web"]
+
+        def remote_workflows(self):
+            raise audit_mod.RateLimited("GitHub's API rate limit was reached. Try again later")
+
+    code = audit_mod.main(["--org", "acme"], api_factory=Limited)
+    out = capsys.readouterr()
+    assert code == 2 and "rate limit" in out.err and out.out == ""
+
+
+def test_empty_repository_has_no_actions(monkeypatch):
+    gh_fails(monkeypatch, "gh: Git Repository is empty. (HTTP 409)")
+    assert audit_mod.GitHub("o/r").remote_actions() == {}
