@@ -10,7 +10,7 @@ Small, focused releases. Suggestions are welcome in [issues](https://github.com/
 ## 0.3
 - [x] Show when each unused secret was last updated (`updated_at`), oldest first
 - [x] Markdown output for pasting into an issue
-- [ ] GitHub Action wrapper for a scheduled monthly audit
+- [x] GitHub Action wrapper for a scheduled monthly audit
 
 ## Not planned
 - Reading or rotating secret values. This tool only ever deals with names.

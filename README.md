@@ -55,6 +55,39 @@ For the details of one: gh secrets-audit -R acme/api
 
 Archived repositories are left out. Repositories you don't administer are listed at the end with the reason. `--json` includes the full report for every repository.
 
+## As a GitHub Action
+
+Run the audit on a schedule and read the report in the job summary. The job fails when something is missing, so GitHub emails you about it.
+
+```yaml
+name: Secrets audit
+on:
+  schedule:
+    - cron: "0 9 1 * *"   # monthly
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: nicoleyangcoding/gh-secrets-audit@v0
+        with:
+          token: ${{ secrets.SECRETS_AUDIT_TOKEN }}
+```
+
+`GITHUB_TOKEN` can't list secret names, so the Action needs its own token. A [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new) with read-only access to **Secrets**, **Variables**, **Environments**, **Dependabot secrets** and **Contents** on the repositories you audit is enough. Save it as a repository secret.
+
+| Input | Default | |
+| --- | --- | --- |
+| `token` | required | Token that can list secrets and variables |
+| `repository` | the current one | Repository to audit, as `owner/repo` |
+| `org` | | Audit every repository in this organization instead |
+| `fail-on-unused` | `false` | Fail on unused names too |
+
+The `report` output is the path to the Markdown report, if you want to post it to an issue as well. The Action runs on Linux and macOS runners.
+
 ## What it checks
 
 It reads every file in `.github/workflows/`: from your local clone when you're in one, or from GitHub with `-R` or `--remote`. It collects each `secrets.NAME`, `secrets['NAME']` and `vars.NAME`, then compares those names with what's defined:

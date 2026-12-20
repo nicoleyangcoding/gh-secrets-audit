@@ -1,0 +1,53 @@
+name: Secrets Audit
+description: Find GitHub Actions secrets and variables that are missing or unused, and show the report in the job summary.
+author: Nicole Yang
+branding:
+  icon: lock
+  color: gray-dark
+
+inputs:
+  token:
+    description: A token that can list the repository's secrets and variables. GITHUB_TOKEN can't; see the README.
+    required: true
+  repository:
+    description: The repository to audit, as owner/repo.
+    default: ${{ github.repository }}
+  org:
+    description: Audit every repository in this organization instead.
+    default: ""
+  fail-on-unused:
+    description: Fail when something is defined but unused, not only when something is missing.
+    default: "false"
+
+outputs:
+  report:
+    description: Path to the Markdown report, for posting it somewhere else.
+    value: ${{ steps.audit.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - id: audit
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        AUDIT_REPOSITORY: ${{ inputs.repository }}
+        AUDIT_ORG: ${{ inputs.org }}
+        AUDIT_FAIL_ON_UNUSED: ${{ inputs.fail-on-unused }}
+      run: |
+        args=(--markdown)
+        if [ -n "$AUDIT_ORG" ]; then
+          args+=(--org "$AUDIT_ORG")
+        else
+          args+=(-R "$AUDIT_REPOSITORY")
+        fi
+        if [ "$AUDIT_FAIL_ON_UNUSED" = "true" ]; then
+          args+=(--fail-on-unused)
+        fi
+        report="$RUNNER_TEMP/secrets-audit.md"
+        status=0
+        python3 "$GITHUB_ACTION_PATH/gh-secrets-audit" "${args[@]}" > "$report" || status=$?
+        cat "$report"
+        cat "$report" >> "$GITHUB_STEP_SUMMARY"
+        echo "report=$report" >> "$GITHUB_OUTPUT"
+        exit "$status"

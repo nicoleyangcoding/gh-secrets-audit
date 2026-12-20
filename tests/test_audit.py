@@ -559,3 +559,74 @@ def test_rate_limit_stops_an_org_audit(capsys):
 def test_empty_repository_has_no_actions(monkeypatch):
     gh_fails(monkeypatch, "gh: Git Repository is empty. (HTTP 409)")
     assert audit_mod.GitHub("o/r").remote_actions() == {}
+
+
+# ---------------------------------------------------------------- the Action
+
+ACTION_FILE = SCRIPT.parent / "action.yml"
+
+
+def action_script() -> str:
+    lines = ACTION_FILE.read_text().splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip() == "run: |") + 1
+    indent = len(lines[start]) - len(lines[start].lstrip())
+    body = []
+    for line in lines[start:]:
+        if line.strip() and len(line) - len(line.lstrip()) < indent:
+            break
+        body.append(line[indent:])
+    return "\n".join(body) + "\n"
+
+
+def test_own_action_passes_its_own_check():
+    assert audit_mod.scan_action(ACTION_FILE.read_text(), "action.yml") == []
+
+
+def test_action_passes_inputs_through_env_only():
+    assert "${{" not in action_script()
+
+
+def run_action(tmp_path, exit_code, **env):
+    # Stand in for the real script: record the arguments, print a report, exit with the given status.
+    fake = tmp_path / "action" / "gh-secrets-audit"
+    fake.parent.mkdir()
+    fake.write_text(f"import sys\nprint('**report** ' + ' '.join(sys.argv[1:]))\nsys.exit({exit_code})\n")
+    shim = tmp_path / "bin" / "python3"
+    shim.parent.mkdir()
+    shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    shim.chmod(0o755)
+    runner = tmp_path / "runner"
+    runner.mkdir()
+    summary = tmp_path / "summary.md"
+    output = tmp_path / "output"
+    full_env = {
+        "PATH": f"{shim.parent}:/usr/bin:/bin",
+        "GITHUB_ACTION_PATH": str(fake.parent),
+        "RUNNER_TEMP": str(runner),
+        "GITHUB_STEP_SUMMARY": str(summary),
+        "GITHUB_OUTPUT": str(output),
+        "AUDIT_REPOSITORY": "o/r",
+        "AUDIT_ORG": "",
+        "AUDIT_FAIL_ON_UNUSED": "false",
+        **env,
+    }
+    result = subprocess.run(
+        ["bash", "-e", "-c", action_script()], env=full_env, capture_output=True, text=True, check=False
+    )
+    return result, summary.read_text(), output.read_text()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the Action runs its script with bash")
+def test_action_audits_the_repository_and_writes_the_summary(tmp_path):
+    result, summary, output = run_action(tmp_path, 0)
+    assert result.returncode == 0
+    assert summary == "**report** --markdown -R o/r\n"
+    assert result.stdout == summary
+    assert output == f"report={tmp_path / 'runner' / 'secrets-audit.md'}\n"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the Action runs its script with bash")
+def test_action_org_and_fail_on_unused_and_exit_status(tmp_path):
+    result, summary, _ = run_action(tmp_path, 1, AUDIT_ORG="acme team", AUDIT_FAIL_ON_UNUSED="true")
+    assert result.returncode == 1
+    assert summary == "**report** --markdown --org acme team --fail-on-unused\n"
